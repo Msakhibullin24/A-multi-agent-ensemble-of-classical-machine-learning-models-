@@ -13,6 +13,7 @@
 """
 
 from dataclasses import dataclass, field
+from numbers import Integral
 
 import numpy as np
 from sklearn.base import BaseEstimator, ClassifierMixin, clone
@@ -30,6 +31,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import SVC
 from sklearn.tree import DecisionTreeClassifier
+from sklearn.utils.validation import check_consistent_length, check_is_fitted
 
 
 def make_preprocessor(columns, categorical):
@@ -78,13 +80,13 @@ class ExpertAgent:
     auc: float = 0.0
 
     def fit(self, X, y, groups=None):
-        cv = make_cv(self.seed, groups)
+        splits = cv_splits(X[self.features], y, self.seed, groups)
         models = base_models(self.seed)
         best = None
         for name in self.candidates:
             pipe = make_pipeline(make_preprocessor(self.features, self.categorical),
                                  clone(models[name]))
-            proba = cross_val_predict(pipe, X[self.features], y, cv=cv, groups=groups,
+            proba = cross_val_predict(pipe, X[self.features], y, cv=splits,
                                       method="predict_proba")[:, 1]
             auc = roc_auc_score(y, proba)
             if best is None or auc > best[1]:
@@ -105,6 +107,19 @@ def make_cv(seed, groups=None):
     return StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=seed)
 
 
+def cv_splits(X, y, seed, groups):
+    """Resolve groups before invoking scikit-learn's cross-validation helper."""
+    return list(make_cv(seed, groups).split(X, y, groups))
+
+
+def binary_target(X, y):
+    y = np.asarray(y)
+    if y.ndim != 1 or not np.array_equal(np.unique(y), [0, 1]):
+        raise ValueError("y must contain one binary label (0 or 1) per row, with both classes.")
+    check_consistent_length(X, y)
+    return y
+
+
 def youden_threshold(risk, y):
     """Агент-калибровщик: порог с максимумом индекса Юдена (TPR - FPR)."""
     grid = np.linspace(0.1, 0.9, 81)
@@ -113,7 +128,7 @@ def youden_threshold(risk, y):
     return float(grid[int(np.argmax(scores))])
 
 
-class YoudenThreshold(BaseEstimator, ClassifierMixin):
+class YoudenThreshold(ClassifierMixin, BaseEstimator):
     """Любая модель + тот же калибровщик порога по внеблоковым прогнозам.
 
     Контрольный вариант для честного сравнения с MAE по пороговым метрикам.
@@ -124,8 +139,9 @@ class YoudenThreshold(BaseEstimator, ClassifierMixin):
         self.seed = seed
 
     def fit(self, X, y, groups=None):
-        cv = make_cv(self.seed, groups)
-        oof = cross_val_predict(clone(self.estimator), X, y, cv=cv, groups=groups,
+        y = binary_target(X, y)
+        splits = cv_splits(X, y, self.seed, groups)
+        oof = cross_val_predict(clone(self.estimator), X, y, cv=splits,
                                 method="predict_proba")[:, 1]
         self.threshold_ = youden_threshold(oof, np.asarray(y))
         self.model_ = clone(self.estimator).fit(X, y)
@@ -133,13 +149,14 @@ class YoudenThreshold(BaseEstimator, ClassifierMixin):
         return self
 
     def predict_proba(self, X):
+        check_is_fitted(self, "model_")
         return self.model_.predict_proba(X)
 
     def predict(self, X):
         return (self.predict_proba(X)[:, 1] >= self.threshold_).astype(int)
 
 
-class MultiAgentEnsemble(BaseEstimator, ClassifierMixin):
+class MultiAgentEnsemble(ClassifierMixin, BaseEstimator):
     """Координатор мультиагентного ансамбля.
 
     local_k=0 отключает локальную компетентность, tune_threshold=False
@@ -156,10 +173,19 @@ class MultiAgentEnsemble(BaseEstimator, ClassifierMixin):
         self.seed = seed
 
     def fit(self, X, y, groups=None):
-        y = np.asarray(y)
-        self.classes_ = np.array([0, 1])
+        y = binary_target(X, y)
+        if not self.groups or any(len(cols) == 0 for cols in self.groups.values()):
+            raise ValueError("Define at least one expert and provide features for every expert.")
+        missing = {col for cols in self.groups.values() for col in cols if col not in X.columns}
+        if missing:
+            raise ValueError(f"Missing expert features: {sorted(missing)}")
+        candidates = tuple(self.candidates)
+        if not candidates or set(candidates).difference(base_models(self.seed)):
+            raise ValueError("Provide at least one known candidate from base_models().")
+        if not isinstance(self.local_k, Integral) or not 0 <= self.local_k < len(X):
+            raise ValueError("local_k must be an integer from 0 to the training size minus one.")
         self.agents_ = [ExpertAgent(name, cols, self.categorical, self.seed,
-                                    candidates=tuple(self.candidates)).fit(X, y, groups)
+                                    candidates=candidates).fit(X, y, groups)
                         for name, cols in self.groups.items()]
         self.global_w_ = np.array([max(a.auc - 0.5, 1e-3) for a in self.agents_])
         self.oof_ = np.column_stack([a.oof_proba for a in self.agents_])
@@ -178,19 +204,24 @@ class MultiAgentEnsemble(BaseEstimator, ClassifierMixin):
             weights = np.tile(self.global_w_, (len(y), 1))
         oof_risk = (weights * self.oof_).sum(1) / weights.sum(1)
         self.threshold_ = youden_threshold(oof_risk, y) if self.tune_threshold else 0.5
+        self.classes_ = np.array([0, 1])
         return self
 
     def _weights_from_neighbours(self, idx):
         # локальная компетентность = 1 - средняя ошибка Брайера эксперта в окрестности
         err = (self.oof_[idx] - self.y_[idx][..., None]) ** 2
         local = 1.0 - err.mean(axis=1)
-        return local * self.global_w_
+        weights = local * self.global_w_
+        # All experts can be perfectly wrong in the same neighbourhood.
+        weights[~weights.any(axis=1)] = self.global_w_
+        return weights
 
     def global_oof_risk(self):
         """Внеблоковый риск при одних глобальных весах — для абляции."""
         return (self.global_w_ * self.oof_).sum(1) / self.global_w_.sum()
 
     def agent_weights(self, X):
+        check_is_fitted(self, "classes_")
         if not self.local_k:
             return np.tile(self.global_w_, (len(X), 1))
         idx = self.nn_.kneighbors(self.space_.transform(X), n_neighbors=self.local_k,
@@ -198,6 +229,7 @@ class MultiAgentEnsemble(BaseEstimator, ClassifierMixin):
         return self._weights_from_neighbours(idx)
 
     def agent_probas(self, X):
+        check_is_fitted(self, "classes_")
         return np.column_stack([a.predict_proba(X) for a in self.agents_])
 
     def predict_proba(self, X):

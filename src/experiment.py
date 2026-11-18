@@ -2,18 +2,17 @@
 
 Повторённая стратифицированная кросс-валидация 5x5 на наборах UCI Student
 Performance (математика, португальский язык) в двух сценариях:
-  early — до начала обучения (без оценок G1, G2);
+  early — без промежуточных оценок (без G1, G2);
   mid   — после первого аттестационного периода (с оценкой G1).
 Целевая переменная: группа академического риска, G3 < 10 (по 20-балльной шкале).
-Признак absences исключён: в UCI это пропуски за весь учебный год, т. е. информация
-из будущего для обоих сценариев.
+Признак absences исключён: момент накопления пропусков относительно прогноза
+не установлен.
 """
 
+import argparse
 import copy
 import json
-import sys
 import time
-import warnings
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -30,14 +29,21 @@ from sklearn.metrics import (average_precision_score, balanced_accuracy_score,
 from sklearn.model_selection import RepeatedStratifiedKFold
 from sklearn.pipeline import make_pipeline
 
-sys.path.insert(0, str(Path(__file__).parent))
-from mae import (MultiAgentEnsemble, YoudenThreshold, base_models,  # noqa: E402
-                 make_preprocessor, youden_threshold)
+if __package__:
+    from .mae import (
+        MultiAgentEnsemble, YoudenThreshold, base_models, make_preprocessor, youden_threshold,
+    )
+else:
+    from mae import (
+        MultiAgentEnsemble, YoudenThreshold, base_models, make_preprocessor, youden_threshold,
+    )
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA, OUT = ROOT / "data", ROOT / "results"
 SEED, N_SPLITS, N_REPEATS = 42, 5, 5
 N_JOBS = -1
+TASKS = {f"{subject}_{scenario}": (subject, scenario)
+         for subject in ("mat", "por") for scenario in ("early", "mid")}
 
 GROUPS = {
     "Академический": ["school", "reason", "studytime", "failures",
@@ -51,14 +57,18 @@ GROUPS = {
 
 
 def load(subject):
+    if subject not in {"mat", "por"}:
+        raise ValueError(f"Unknown subject: {subject}")
     df = pd.read_csv(DATA / f"student-{subject}.csv", sep=";")
     y = (df["G3"] < 10).astype(int).to_numpy()
     X = df.drop(columns=["G2", "G3", "absences"])
-    categorical = set(X.select_dtypes(include="object").columns)
+    categorical = set(X.select_dtypes(include=["object", "string"]).columns)
     return X, y, categorical
 
 
 def scenario_groups(scenario, all_cols):
+    if scenario not in {"early", "mid"}:
+        raise ValueError(f"Unknown scenario: {scenario}")
     groups = {k: list(v) for k, v in GROUPS.items()}
     if scenario == "mid":
         groups["Академический"].append("G1")
@@ -115,6 +125,7 @@ TESTED = ("ROC AUC", "Balanced Acc", "Precision", "F1", "F2")
 
 def holm(p):
     """Поправка Холма — Бонферрони."""
+    p = np.asarray(p, dtype=float)
     order = np.argsort(p)
     adj = np.empty_like(p)
     running = 0.0
@@ -136,7 +147,6 @@ def corrected_ttest(a, b, n_train, n_test):
 
 
 def run_fold(X, y, categorical, groups, tr, te):
-    warnings.filterwarnings("ignore")
     fold_scores, agents = {}, {}
     for name, model in build_models(X, categorical, groups).items():
         model.fit(X.iloc[tr], y[tr])
@@ -154,13 +164,13 @@ def run_fold(X, y, categorical, groups, tr, te):
     return fold_scores, agents
 
 
-def run(subject, scenario):
+def run(subject, scenario, *, jobs=N_JOBS):
     X, y, categorical = load(subject)
     if scenario == "early":
         X = X.drop(columns=["G1"])
     groups = scenario_groups(scenario, X.columns)
     cv = RepeatedStratifiedKFold(n_splits=N_SPLITS, n_repeats=N_REPEATS, random_state=SEED)
-    folds = Parallel(n_jobs=N_JOBS)(delayed(run_fold)(X, y, categorical, groups, tr, te)
+    folds = Parallel(n_jobs=jobs)(delayed(run_fold)(X, y, categorical, groups, tr, te)
                                 for tr, te in cv.split(X, y))
     per_fold = defaultdict(list)
     agent_log = {"chosen": defaultdict(Counter), "auc": defaultdict(list),
@@ -213,24 +223,56 @@ def run(subject, scenario):
     return pd.DataFrame(rows), tests, agents, info
 
 
+def completed_task(output_dir, key):
+    tables = [output_dir / f"{key}_{suffix}.csv" for suffix in ("metrics", "tests")]
+    if not all(path.is_file() and path.stat().st_size for path in tables):
+        return None
+    try:
+        summary = json.loads((output_dir / f"{key}_summary.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
+    if isinstance(summary, dict) and {"data", "agents", "seconds"} <= summary.keys():
+        return summary
+    return None
+
+
+def write_summary(path, summary):
+    staging = path.with_suffix(".json.tmp")
+    staging.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    staging.replace(path)
+
+
+def run_tasks(output_dir, task_keys, *, jobs=N_JOBS):
+    output_dir.mkdir(parents=True, exist_ok=True)
+    for key in task_keys:
+        if completed_task(output_dir, key) is not None:
+            print(f"{key}: результаты уже есть", flush=True)
+            continue
+        summary_path = output_dir / f"{key}_summary.json"
+        summary_path.unlink(missing_ok=True)
+        started = time.monotonic()
+        metrics, tests, agents, data = run(*TASKS[key], jobs=jobs)
+        metrics.to_csv(output_dir / f"{key}_metrics.csv", index=False)
+        tests.to_csv(output_dir / f"{key}_tests.csv", index=False)
+        seconds = time.monotonic() - started
+        write_summary(summary_path, {"data": data, "agents": agents, "seconds": seconds})
+        print(f"{key}: {seconds:.0f} s", flush=True)
+    summary = {key: part for key in TASKS if (part := completed_task(output_dir, key)) is not None}
+    path = output_dir / "summary.json"
+    rendered = json.dumps(summary, ensure_ascii=False, indent=2)
+    if not path.exists() or path.read_text(encoding="utf-8") != rendered:
+        write_summary(path, summary)
+
+
 def main():
-    OUT.mkdir(exist_ok=True)
-    summary = {}
-    for subject in ("mat", "por"):
-        for scenario in ("early", "mid"):
-            key = f"{subject}_{scenario}"
-            part = OUT / f"{key}_summary.json"
-            if part.exists():  # задача уже посчитана — эксперимент возобновляемый
-                summary[key] = json.loads(part.read_text())
-                continue
-            t0 = time.time()
-            res, tests, agents, info = run(subject, scenario)
-            res.to_csv(OUT / f"{key}_metrics.csv", index=False)
-            tests.to_csv(OUT / f"{key}_tests.csv", index=False)
-            summary[key] = {"data": info, "agents": agents, "seconds": time.time() - t0}
-            part.write_text(json.dumps(summary[key], ensure_ascii=False, indent=2))
-            print(f"{key}: {time.time() - t0:.0f} s", flush=True)
-    (OUT / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task", choices=tuple(TASKS), help="Run only one of the four tasks.")
+    parser.add_argument("--output-dir", type=Path, default=OUT, help="Directory for CSV and JSON results.")
+    parser.add_argument("--jobs", type=int, default=N_JOBS, help="Number of joblib workers.")
+    args = parser.parse_args()
+    if args.jobs == 0:
+        parser.error("--jobs must not be zero")
+    run_tasks(args.output_dir, (args.task,) if args.task else TASKS, jobs=args.jobs)
 
 
 if __name__ == "__main__":

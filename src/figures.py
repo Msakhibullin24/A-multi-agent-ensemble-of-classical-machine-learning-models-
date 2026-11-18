@@ -1,8 +1,7 @@
 """Рисунки и таблицы для статьи (300 dpi, оттенки серого — для печатных журналов)."""
 
+import argparse
 import json
-import sys
-import warnings
 from pathlib import Path
 
 import matplotlib
@@ -14,17 +13,20 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch  # noqa: E402
 from matplotlib.ticker import FuncFormatter  # noqa: E402
 from sklearn.model_selection import train_test_split  # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).parent))
-from experiment import OUT, SEED, load, scenario_groups  # noqa: E402
-from mae import MultiAgentEnsemble  # noqa: E402
+if __package__:
+    from .experiment import OUT, SEED, load, scenario_groups
+    from .mae import MultiAgentEnsemble
+else:
+    from experiment import OUT, SEED, load, scenario_groups
+    from mae import MultiAgentEnsemble
 
-FIG = OUT.parent / "figures"
+FIG = OUT.parent / "build" / "figures"
 plt.rcParams.update({"font.family": "DejaVu Serif", "font.size": 10})
 COMMA = FuncFormatter(lambda v, _: f"{v:g}".replace(".", ","))
 LABELS = {"Voting (soft)": "Голосование", "Stacking": "Стекинг", "MAE (полная)": "MAE",
           "Voting (soft) + порог": "Голосование + порог"}
-TASKS = {"mat_early": "Математика, до начала обучения", "mat_mid": "Математика, после 1-го периода",
-         "por_early": "Португальский, до начала обучения", "por_mid": "Португальский, после 1-го периода"}
+TASKS = {"mat_early": "Математика, без G1", "mat_mid": "Математика, с G1",
+         "por_early": "Португальский, без G1", "por_mid": "Португальский, с G1"}
 
 
 def box(ax, x, y, w, h, text, fill="white", bold=False):
@@ -39,12 +41,12 @@ def arrow(ax, x1, y1, x2, y2):
                                  mutation_scale=10, lw=0.9, color="black"))
 
 
-def architecture():
+def architecture(output_dir=FIG):
     fig, ax = plt.subplots(figsize=(7.2, 5.0))
     ax.set_xlim(0, 10)
     ax.set_ylim(0, 7.2)
     ax.axis("off")
-    box(ax, 3.0, 6.3, 4.0, 0.7, "Данные об обучающемся\n(анкета, посещаемость, оценки)", "#e6e6e6")
+    box(ax, 3.0, 6.3, 4.0, 0.7, "Данные об обучающемся\n(анкета, учебная история, G1)", "#e6e6e6")
     experts = ["Агент\n«Академический»", "Агент\n«Семейно-\nсоциальный»",
                "Агент\n«Поведенческий»", "Агент\n«Общий»"]
     xs = [0.2, 2.65, 5.1, 7.55]
@@ -63,11 +65,11 @@ def architecture():
     box(ax, 5.7, 0.45, 3.4, 0.85, "Агент-интерпретатор\n(вклад агентов в риск)", "#eeeeee")
     ax.text(5.0, 0.12, "Решение: «группа риска» + объяснение для преподавателя",
             ha="center", fontsize=8.5, fontweight="bold")
-    fig.savefig(FIG / "fig1_architecture.png", dpi=300, bbox_inches="tight")
+    fig.savefig(output_dir / "fig1_architecture.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
 
-def comparison():
+def comparison(metrics, output_dir=FIG):
     panels = {
         "ROC AUC": ["LR", "kNN", "NB", "DT", "SVM", "RF", "AdaBoost", "GB",
                     "Voting (soft)", "Stacking", "Выбор из 6 + порог", "MAE (полная)"],
@@ -80,7 +82,7 @@ def comparison():
     markers = ["o", "s", "^", "D"]
     for ax, (metric, models) in zip(axes, panels.items()):
         for i, (key, title) in enumerate(TASKS.items()):
-            df = pd.read_csv(OUT / f"{key}_metrics.csv").set_index("model").loc[models]
+            df = metrics[key].loc[models]
             ax.scatter(df[metric], range(len(models)), marker=markers[i], s=26,
                        facecolors="none" if i % 2 else "black", edgecolors="black",
                        label=title, zorder=3)
@@ -95,12 +97,11 @@ def comparison():
         ax.invert_yaxis()
     fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=2,
                fontsize=8, frameon=False, bbox_to_anchor=(0.5, -0.08))
-    fig.tight_layout()
-    fig.savefig(FIG / "fig2_comparison.png", dpi=300, bbox_inches="tight")
+    fig.savefig(output_dir / "fig2_comparison.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
 
-def agent_weights(summary):
+def agent_weights(summary, output_dir=FIG):
     agents = ["Академический", "Семейно-социальный", "Поведенческий", "Общий"]
     hatches = ["", "///", "...", "xxx"]
     shades = ["#404040", "#bfbfbf", "white", "#808080"]
@@ -124,11 +125,11 @@ def agent_weights(summary):
     ax.set_xlabel("Средний нормированный вес агента в решении координатора")
     ax.legend(ncol=4, fontsize=7.5, loc="upper center", bbox_to_anchor=(0.45, -0.28),
               frameon=False)
-    fig.savefig(FIG / "fig3_agent_weights.png", dpi=300, bbox_inches="tight")
+    fig.savefig(output_dir / "fig3_agent_weights.png", dpi=300, bbox_inches="tight")
     plt.close(fig)
 
 
-def case_study():
+def case_study(output_dir=FIG):
     """Пример работы агента-интерпретатора на отложенной выборке (математика, сценарий mid)."""
     X, y, categorical = load("mat")
     groups = scenario_groups("mid", X.columns)
@@ -142,7 +143,7 @@ def case_study():
     # с наибольшим поведенческим вкладом, ложная тревога с наибольшим риском
     hits = [i for i in flagged if y_te[i] == 1]
     false_alarm = [i for i in flagged if y_te[i] == 0]
-    picks = [max(hits, key=lambda i: risk[i])]
+    picks = [max(hits, key=lambda i: risk[i])] if hits else []
     behav = contrib["Поведенческий"].to_numpy()
     rest = [i for i in hits if i not in picks]
     if rest:
@@ -165,17 +166,31 @@ def case_study():
     out = {"threshold": mae.threshold_, "experts": [(a.name, a.chosen, round(a.auc, 3))
                                                     for a in mae.agents_],
            "cases": rows}
-    (OUT / "case_study.json").write_text(json.dumps(out, ensure_ascii=False, indent=2))
+    (output_dir / "case_study.json").write_text(
+        json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
 
 def main():
-    warnings.filterwarnings("ignore")
-    FIG.mkdir(parents=True, exist_ok=True)
-    summary = json.loads((OUT / "summary.json").read_text())
-    architecture()
-    comparison()
-    agent_weights(summary)
-    case_study()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--results-dir", type=Path, default=OUT)
+    parser.add_argument("--output-dir", type=Path, default=FIG)
+    args = parser.parse_args()
+    try:
+        summary = json.loads((args.results_dir / "summary.json").read_text(encoding="utf-8"))
+        if not isinstance(summary, dict) or not set(TASKS) <= summary.keys():
+            parser.error("summary.json must contain results for all four tasks")
+        metrics = {
+            key: pd.read_csv(args.results_dir / f"{key}_metrics.csv").set_index("model")
+            for key in TASKS
+        }
+    except FileNotFoundError as error:
+        parser.error(f"Missing input: {error.filename}")
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    architecture(args.output_dir)
+    comparison(metrics, args.output_dir)
+    agent_weights(summary, args.output_dir)
+    case_study(args.output_dir)
 
 
 if __name__ == "__main__":

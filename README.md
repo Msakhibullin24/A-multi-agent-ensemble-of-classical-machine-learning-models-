@@ -8,13 +8,13 @@
 - Минтимер Мансурович Сахибуллин (Mintimer M. Sakhibullin) — Казанский государственный институт культуры
 - Римма Хамидовна Гильмеева (Rimma Kh. Gilmeeva) — Институт педагогики, психологии и социальных проблем, Казань
 
-Код, данные и результаты к статье «Мультиагентный ансамбль классических моделей машинного обучения для раннего выявления обучающихся группы академического риска» (направлена в журнал). Code, data and results accompanying the article.
+Код, данные и результаты к статье «Мультиагентный ансамбль классических моделей машинного обучения для раннего выявления обучающихся группы академического риска». Code, data and results accompanying the article.
 
 ---
 
 ## Коротко (RU)
 
-Задача: заранее найти учащихся, которые могут не сдать предмет (итоговая оценка G3 < 10 из 20), чтобы педагог успел помочь.
+Вычислительный эксперимент оценивает, можно ли выявить записи с итоговой оценкой G3 < 10 из 20. Сценарии различаются наличием оценки G1 за первый период. Срок появления анкетных сведений и эффективность педагогической поддержки в этом эксперименте не проверялись.
 
 Модель MAE (Multi-Agent Ensemble) устроена как команда агентов:
 
@@ -28,8 +28,8 @@
 Сравнение проводилось с десятью классическими моделями и ансамблями и с контрольными моделями, у которых тот же калибровщик порога. Протокол: повторённая кросс-валидация 5×5, скорректированный t-критерий Надо — Бенжио, поправка Холма.
 
 Главный вывод:
-- по точности MAE находится на уровне лучших классических ансамблей (бустинг, случайный лес), но статистически их не превосходит;
-- её преимущество — интерпретируемость: риск раскладывается по педагогически понятным группам факторов.
+- статистически значимого преимущества MAE над градиентным бустингом и случайным лесом по ROC AUC не обнаружено;
+- сумма вкладов экспертов воспроизводит оценку риска. Вклады отражают расчёт модели и не устанавливают причины учебных трудностей.
 
 ## Summary (EN)
 
@@ -43,13 +43,13 @@ The MAE consists of agents:
 
 Evaluation: 5×5 repeated CV, corrected resampled t-test with Holm correction. The comparison covers ten classical models/ensembles and control models with the same threshold calibration.
 
-Result: MAE matches, but does not significantly beat, the best classical ensembles. Its added value is structural interpretability.
+The experiment found no significant ROC AUC advantage over random forest or gradient boosting. Expert contributions reproduce the risk score and do not establish causes of learning difficulties.
 
 ## Основные результаты / Key results
 
 ROC AUC (среднее по 25 разбиениям / mean over 25 CV splits):
 
-| Модель / Model | Мат., до обучения | Мат., после 1-го периода | Порт., до обучения | Порт., после 1-го периода |
+| Модель / Model | Мат., без G1 | Мат., после 1-го периода | Порт., без G1 | Порт., после 1-го периода |
 |---|---|---|---|---|
 | Logistic regression | 0.687 | 0.922 | 0.785 | 0.929 |
 | Random forest | 0.675 | 0.905 | **0.840** | 0.934 |
@@ -75,13 +75,24 @@ ROC AUC (среднее по 25 разбиениям / mean over 25 CV splits):
 
 ## Запуск / How to run
 
+Требуется Python 3.12. Сохранённые метрики находятся в [results/](results/).
+
 ```bash
-python -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python src/experiment.py   # ~25 мин на 12 ядрах / ~25 min on 12 cores; resumable
-.venv/bin/python src/figures.py
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+
+# Полный пересчёт в отдельный каталог / Full recomputation in a separate directory
+python src/experiment.py --output-dir build/reproduction --jobs 4
+python src/figures.py --results-dir build/reproduction
+
+# Генерация рисунков из сохранённых метрик / Render from the published metrics
+python src/figures.py
 ```
 
-Проверено на / tested with: Python 3.12, scikit-learn 1.9.1, pandas 3.1.0, numpy 2.5.4. Зерно генератора фиксировано (`SEED = 42`). Fixed random seed.
+`--task mat_early` запускает одну задачу. При повторном использовании каталога эксперимент пропускает задачи с двумя таблицами и корректной сводкой. Для полного пересчёта задайте новый путь. Для параллельных запусков используйте разные каталоги. Генератор рисунков использует результаты всех четырёх задач и по умолчанию пишет в `build/figures/`. Иллюстративный пример `case_study.json` пересчитывается отдельно на фиксированном разбиении.
+
+Код обучения фиксирует `SEED = 42`. В [релизе Zenodo](https://doi.org/10.5281/zenodo.23729260) доступны исходные артефакты. Для локальной проверки установите `requirements-dev.txt` и выполните `./scripts/check.sh`. Команда проверяет классификаторы, возобновление записи и один внешний фолд UCI со всеми моделями сравнения.
 
 ## Данные / Data
 
