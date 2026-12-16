@@ -8,6 +8,8 @@
 - Минтимер Мансурович Сахибуллин (Mintimer M. Sakhibullin) — Казанский государственный институт культуры
 - Римма Хамидовна Гильмеева (Rimma Kh. Gilmeeva) — Институт педагогики, психологии и социальных проблем, Казань
 
+[Портфолио / Portfolio](https://mintimer-sakhibullin.msakhibullin24.chatgpt.site/#mae) · [English profile](https://mintimer-sakhibullin.msakhibullin24.chatgpt.site/en.html#mae) · [ORCID — Mintimer Sakhibullin](https://orcid.org/0009-0004-8425-5445)
+
 Код, данные и результаты к статье «Мультиагентный ансамбль классических моделей машинного обучения для раннего выявления обучающихся группы академического риска». Code, data and results accompanying the article.
 
 ---
