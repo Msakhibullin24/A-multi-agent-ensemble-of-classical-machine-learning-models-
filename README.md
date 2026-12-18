@@ -8,7 +8,7 @@
 - Минтимер Мансурович Сахибуллин (Mintimer M. Sakhibullin) — Казанский государственный институт культуры
 - Римма Хамидовна Гильмеева (Rimma Kh. Gilmeeva) — Институт педагогики, психологии и социальных проблем, Казань
 
-[Научные работы / Research publications](https://mintimer-sakhibullin.msakhibullin24.chatgpt.site/publications/) · [ORCID — Mintimer Sakhibullin](https://orcid.org/0009-0004-8425-5445)
+[Научные работы / Research publications](https://mintimer-sakhibullin.msakhibullin24.chatgpt.site/publications/) · [![ORCID iD](https://img.shields.io/badge/ORCID-Mintimer%20Sakhibullin-477315?logo=orcid&logoColor=white)](https://orcid.org/0009-0004-8425-5445) · [Цитировать / Cite](CITATION.cff)
 
 - [Академический риск и интерпретация прогнозов / Academic risk and interpretation](https://mintimer-sakhibullin.msakhibullin24.chatgpt.site/publications/school.html) — авторская рукопись о школьной учебной аналитике / author manuscript on school learning analytics.
 - [Воспроизводимая оценка MAE / Reproducible MAE evaluation](https://mintimer-sakhibullin.msakhibullin24.chatgpt.site/publications/mae-contest.html) — полный текст исследовательской работы на основе открытого релиза / full research report based on the open release.
@@ -62,7 +62,16 @@ ROC AUC (среднее по 25 разбиениям / mean over 25 CV splits):
 | Stacking | 0.666 | 0.921 | 0.818 | 0.937 |
 | **MAE** | **0.698** | **0.924** | 0.837 | **0.943** |
 
-Полные таблицы — в `results/`, разбор — в ноутбуке. Full tables are in `results/`, walkthrough is in the notebook.
+### Проверить результаты / Verify the results
+
+| Выборка / Dataset | Без G1 / Without G1 | С G1 / With G1 |
+|---|---|---|
+| Математика / Mathematics | [Метрики / Metrics](results/mat_early_metrics.csv) · [Тесты / Tests](results/mat_early_tests.csv) | [Метрики / Metrics](results/mat_mid_metrics.csv) · [Тесты / Tests](results/mat_mid_tests.csv) |
+| Португальский / Portuguese | [Метрики / Metrics](results/por_early_metrics.csv) · [Тесты / Tests](results/por_early_tests.csv) | [Метрики / Metrics](results/por_mid_metrics.csv) · [Тесты / Tests](results/por_mid_tests.csv) |
+
+В таблицах метрик выберите строку `MAE (полная)` и столбец `ROC AUC`. Для проверки сравнений моделей см. столбец `p_holm` в таблицах тестов.
+
+In each metrics file, read the `ROC AUC` column in the `MAE (полная)` row. The test tables report Holm-adjusted p-values in `p_holm` for the prespecified comparisons.
 
 ![Comparison](figures/fig2_comparison.png)
 
@@ -70,13 +79,13 @@ ROC AUC (среднее по 25 разбиениям / mean over 25 CV splits):
 
 | Путь / Path | Содержимое / Contents |
 |---|---|
-| `notebooks/MAE_walkthrough.ipynb` | Пошаговый разбор: данные → агенты → сравнение → объяснение для педагога (запускается в Colab) |
-| `src/mae.py` | Мультиагентный ансамбль и калибровщик порога |
-| `src/experiment.py` | Полный эксперимент (все модели × 4 задачи × CV 5×5, статистика) |
-| `src/figures.py` | Рисунки и пример работы интерпретатора |
-| `results/` | Метрики (`*_metrics.csv`), тесты (`*_tests.csv`, столбец `p_holm`), сводка (`summary.json`) |
-| `figures/` | Рисунки (300 dpi) |
-| `data/` | UCI Student Performance |
+| [`notebooks/MAE_walkthrough.ipynb`](notebooks/MAE_walkthrough.ipynb) | Пошаговый разбор: данные → агенты → сравнение → объяснение для педагога (запускается в Colab) |
+| [`src/mae.py`](src/mae.py) | Мультиагентный ансамбль и калибровщик порога |
+| [`src/experiment.py`](src/experiment.py) | Полный эксперимент (все модели × 4 задачи × CV 5×5, статистика) |
+| [`src/figures.py`](src/figures.py) | Рисунки и пример работы интерпретатора |
+| [`results/`](results/) | Метрики (`*_metrics.csv`), тесты (`*_tests.csv`, столбец `p_holm`), сводка (`summary.json`) |
+| [`figures/`](figures/) | Рисунки (300 dpi) |
+| [`data/`](data/) | UCI Student Performance |
 
 ## Запуск / How to run
 
